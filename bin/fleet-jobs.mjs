@@ -19792,6 +19792,8 @@ var heavyClaimsSchema = observationSchema.extend({
 }).strict();
 var resourceSnapshotSchema = external_exports.object({
   configured: external_exports.boolean(),
+  claimsConfigured: external_exports.boolean().nullable().optional(),
+  reservationAvailability: external_exports.literal("unknown").default("unknown"),
   observedAt: external_exports.iso.datetime({ offset: true }),
   freshnessSeconds: external_exports.number().int().positive(),
   configurationError: external_exports.string().max(200).nullable(),
@@ -19839,7 +19841,7 @@ var snapshotSchema = external_exports.object({
 });
 var detailSchema = external_exports.object({ job: jobSchema, evidenceText: external_exports.string().nullable(), logTail: external_exports.string().nullable(), warnings: external_exports.array(external_exports.string()) });
 var sourceSchema = external_exports.object({ id: jobId, label: external_exports.string().min(1).max(120), sshHost: external_exports.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.@-]{0,200}$/), cliPath: external_exports.string().regex(/^\/[a-zA-Z0-9_./ -]+$/).max(4096), knownHostsFile: external_exports.string().regex(/^\/[a-zA-Z0-9_./ -]+$/).max(4096).optional(), nodePath: external_exports.string().regex(/^\/[a-zA-Z0-9_./ -]+$/).max(4096).optional(), dataHome: external_exports.string().regex(/^\/[a-zA-Z0-9_./ -]+$/).max(4096).optional(), serverId: external_exports.string().max(160).optional() }).strict();
-var fleetHostSchema = external_exports.object({ id: external_exports.string(), label: external_exports.string(), serverId: external_exports.string().optional(), snapshot: snapshotSchema.nullable(), error: external_exports.string().nullable() });
+var fleetHostSchema = external_exports.object({ id: external_exports.string(), label: external_exports.string(), serverId: external_exports.string().optional(), snapshot: snapshotSchema.nullable(), lastGoodAt: external_exports.string().nullable().optional(), error: external_exports.string().nullable() });
 var fleetSchema = external_exports.object({ hosts: external_exports.array(fleetHostSchema), warnings: external_exports.array(external_exports.string()) });
 
 // server/store.ts
@@ -20181,6 +20183,8 @@ async function getResources(home, dependencies = {}) {
   ]) : [[], emptyGpu(now), emptyClaims(now)];
   const snapshot = resourceSnapshotSchema.parse({
     configured: config2 !== null || configResult.error !== null,
+    claimsConfigured: configResult.error ? null : Boolean(config2?.heavySlotDirectory),
+    reservationAvailability: "unknown",
     observedAt,
     freshnessSeconds: FRESHNESS_SECONDS,
     configurationError: configResult.error,

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
@@ -35,6 +36,8 @@ describe("resource observation configuration", () => {
     assert.equal(result.gpu.status, "unknown");
     assert.equal(result.gpu.reservationAvailability, "unknown");
     assert.equal(result.heavyClaims.status, "unknown");
+    assert.equal(result.claimsConfigured, false);
+    assert.equal(result.reservationAvailability, "unknown");
   });
 
   it("keeps malformed configuration errors bounded and private paths out of output", async () => {
@@ -43,6 +46,7 @@ describe("resource observation configuration", () => {
     const result = await getResources(root, { disableCache: true });
     assert.equal(result.configured, true);
     assert.equal(result.configurationError, "resources.json has invalid bounded configuration");
+    assert.equal(result.claimsConfigured, null);
     assert.equal(JSON.stringify(result).includes("relative/private/path"), false);
   });
 
@@ -54,6 +58,7 @@ describe("resource observation configuration", () => {
     const result = await getResources(root, { disableCache: true });
     assert.equal(result.configured, true);
     assert.equal(result.configurationError, "Cannot read resources.json");
+    assert.equal(result.claimsConfigured, null);
     assert.equal(result.disks.length, 0);
   });
 });
@@ -106,10 +111,43 @@ describe("bounded read-only resource observations", () => {
     assert.equal(result.heavyClaims.expiredCount, 1);
     assert.equal(result.heavyClaims.expiredWeight, 1);
     assert.equal(result.heavyClaims.unknownCount, 1);
+    assert.equal(result.claimsConfigured, true);
+    assert.equal(result.reservationAvailability, "unknown");
+    assert.equal("availableCapacity" in result, false);
     const serialized = JSON.stringify(result);
     assert.equal(serialized.includes("private-session"), false);
     assert.equal(serialized.includes("private purpose"), false);
     assert.equal(serialized.includes("4567"), false);
+  });
+
+  it("keeps unequal observed claims separate from unknown reservations and accepts an older host payload", async () => {
+    const firstHome = await home("unequal-a"); const secondHome = await home("unequal-b");
+    const firstClaims = join(firstHome,"claims"); const secondClaims = join(secondHome,"claims");
+    await mkdir(firstClaims); await mkdir(secondClaims);
+    await writeFile(join(firstClaims,"aaaaaaaa.json"),JSON.stringify({started_at:"2026-11-20T09:30:00Z",ttl_min:60,weight:0.5}));
+    await writeFile(join(secondClaims,"bbbbbbbb.json"),JSON.stringify({started_at:"2026-11-20T09:30:00Z",ttl_min:60,weight:2}));
+    await configAt(firstHome,{heavySlotDirectory:firstClaims}); await configAt(secondHome,{heavySlotDirectory:secondClaims});
+    const now=()=>new Date("2026-11-20T10:00:00Z");
+    const first=await getResources(firstHome,{disableCache:true,now}); const second=await getResources(secondHome,{disableCache:true,now});
+    assert.equal(first.heavyClaims.unexpiredWeight,0.5);assert.equal(second.heavyClaims.unexpiredWeight,2);
+    assert.equal(first.reservationAvailability,"unknown");assert.equal(second.reservationAvailability,"unknown");
+    const {claimsConfigured: _claims, reservationAvailability: _reservations, ...oldPayload}=first;
+    const fallback=resourceSnapshotSchema.parse(oldPayload);
+    assert.equal(fallback.claimsConfigured,undefined);assert.equal(fallback.reservationAvailability,"unknown");
+  });
+
+  it("the tracked CLI bundle exposes configured claim observations from its own home", async () => {
+    const root = await home("bundled-cli");
+    const claims = join(root, "claims");
+    await mkdir(claims);
+    await configAt(root, { heavySlotDirectory: claims });
+    const bundle = resolve("bin/fleet-jobs.mjs");
+    const output = execFileSync(process.execPath, [bundle, "snapshot", "--home", root],
+      { encoding: "utf8", timeout: 10_000, maxBuffer: 1024 * 1024 });
+    const parsed = JSON.parse(output);
+    assert.equal(parsed.resources?.claimsConfigured, true);
+    assert.equal(parsed.resources?.reservationAvailability, "unknown");
+    assert.equal(parsed.resources?.heavyClaims?.status, "available");
   });
 
   it("marks over-limit claim observations unknown and does not report free capacity", async () => {

@@ -54,6 +54,8 @@ export const heavyClaimsSchema = observationSchema.extend({
 
 export const resourceSnapshotSchema = z.object({
   configured: z.boolean(),
+  claimsConfigured: z.boolean().nullable().optional(),
+  reservationAvailability: z.literal("unknown").default("unknown"),
   observedAt: z.iso.datetime({ offset: true }),
   freshnessSeconds: z.number().int().positive(),
   configurationError: z.string().max(200).nullable(),

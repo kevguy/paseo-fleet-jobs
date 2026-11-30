@@ -101,4 +101,57 @@ describe("fixed read-only SSH reader", () => {
     assert.equal(fleet.hosts.find(host => host.id === "offline")?.snapshot, null);
     assert.match(fleet.hosts.find(host => host.id === "offline")?.error ?? "", /timeout/);
   });
+
+  it("retains only last-good time across disconnect and reconnect, never an old snapshot", async () => {
+    const remote = source({ id: "reconnect", sshHost: "reconnect@example.test" });
+    const observedAt = new Date(Date.now() - 90_000).toISOString();
+    let remoteObservedAt = observedAt;
+    let connected = true;
+    const dependencies = {
+      localHostLabel: () => "local-test",
+      loadLocalSnapshot: async () => snapshot("local"),
+      loadSources: async () => [remote],
+      readRemote: async () => { if (!connected) throw new Error("offline fixture"); return { ...snapshot("reconnect"), observedAt: remoteObservedAt }; },
+    };
+    const first = await getFleet(dependencies);
+    assert.equal(first.hosts[1]?.lastGoodAt, observedAt);
+    connected = false;
+    const offline = await getFleet(dependencies);
+    assert.equal(offline.hosts[1]?.snapshot, null);
+    assert.equal(offline.hosts[1]?.lastGoodAt, observedAt);
+    assert.match(offline.hosts[1]?.error ?? "", /offline/);
+    connected = true;
+    remoteObservedAt = new Date(Date.parse(observedAt) - 60_000).toISOString();
+    const resumed = await getFleet(dependencies);
+    assert.equal(resumed.hosts[1]?.snapshot?.host, "reconnect");
+    assert.equal(resumed.hosts[1]?.lastGoodAt, observedAt);
+  });
+
+  it("does not carry last-good time across a changed remote reader configuration", async () => {
+    const changes = [
+      { id: "home-change", dataHome: "/var/lib/another-store" },
+      { id: "node-change", nodePath: "/usr/local/bin/node" },
+      { id: "hosts-change", knownHostsFile: "/var/lib/another-known-hosts" },
+      { id: "server-change", serverId: "another-server" },
+    ];
+    for (const change of changes) {
+      const { id, ...readerChange } = change;
+      const original = source({ id });
+      const changed = source({ id, ...readerChange });
+      const observedAt = new Date(Date.now() - 90_000).toISOString();
+      let current = original;
+      let connected = true;
+      const dependencies = {
+        loadLocalSnapshot: async () => snapshot("local"),
+        loadSources: async () => [current],
+        readRemote: async () => { if (!connected) throw new Error("offline fixture"); return { ...snapshot(id), observedAt }; },
+      };
+      assert.equal((await getFleet(dependencies)).hosts[1]?.lastGoodAt, observedAt);
+      current = changed;
+      connected = false;
+      const offline = await getFleet(dependencies);
+      assert.equal(offline.hosts[1]?.snapshot, null);
+      assert.equal(offline.hosts[1]?.lastGoodAt, null, id);
+    }
+  });
 });

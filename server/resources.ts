@@ -227,6 +227,8 @@ export async function getResources(home?: string, dependencies: ResourceDependen
   ]) : [[], emptyGpu(now), emptyClaims(now)] as const;
   const snapshot = resourceSnapshotSchema.parse({
     configured: config !== null || configResult.error !== null,
+    claimsConfigured: configResult.error ? null : Boolean(config?.heavySlotDirectory),
+    reservationAvailability: "unknown",
     observedAt,
     freshnessSeconds: FRESHNESS_SECONDS,
     configurationError: configResult.error,
