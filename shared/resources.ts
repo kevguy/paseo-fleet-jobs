@@ -1,6 +1,13 @@
 import { z } from "zod";
 
-const absolutePath = z.string().min(1).max(2048).refine(value => value.startsWith("/"), "must be an absolute path");
+const absolutePath = z.string().min(1).max(2048).refine(value => {
+  if (/[\u0000-\u001f\u007f]/.test(value)) return false;
+  // A UNC path needs both a server and share; a single backslash is drive-relative.
+  if (value.startsWith("//") || value.startsWith("\\\\")) {
+    return /^[/\\]{2}[^/\\]+[/\\][^/\\]+(?:[/\\]|$)/.test(value);
+  }
+  return value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value);
+}, "must be an absolute path");
 
 export const resourceConfigSchema = z.object({
   volumes: z.array(z.object({

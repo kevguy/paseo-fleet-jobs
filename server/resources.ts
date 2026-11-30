@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
-import { open, opendir, statfs } from "node:fs/promises";
+import { lstat, open, opendir, statfs } from "node:fs/promises";
 import type { StatsFs } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -59,10 +59,18 @@ function emptyClaims(now: Date): HeavyClaims {
 }
 
 async function readBoundedRegularFile(path: string, maxBytes: number): Promise<string> {
+  // O_NOFOLLOW is unavailable on Windows. Check the directory entry before
+  // opening, then verify that the opened handle still names that same file.
+  const before = await lstat(path);
+  if (before.isSymbolicLink()) throw new Error("Symlink is not allowed");
+  if (!before.isFile() || before.size > maxBytes) throw new Error("File outside bounded limits");
   const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const info = await handle.stat();
     if (!info.isFile() || info.size > maxBytes) throw new Error("File outside bounded limits");
+    const after = await lstat(path);
+    if (!after.isFile() || after.dev !== before.dev || after.ino !== before.ino ||
+        info.dev !== before.dev || info.ino !== before.ino) throw new Error("File changed before read");
     const buffer = Buffer.alloc(maxBytes + 1);
     let offset = 0;
     while (offset < buffer.length) {

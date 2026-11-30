@@ -8,7 +8,7 @@ var __export = (target, all) => {
 // scripts/cli.ts
 import { createHash as createHash4, randomUUID as randomUUID3 } from "node:crypto";
 import { constants as constants5 } from "node:fs";
-import { open as open6, lstat as lstat5, mkdir as mkdir4, realpath as realpath2, rename as rename3, rm as rm3, stat } from "node:fs/promises";
+import { open as open6, lstat as lstat6, mkdir as mkdir4, realpath as realpath2, rename as rename3, rm as rm3, stat } from "node:fs/promises";
 import path2 from "node:path";
 import { homedir as homedir5 } from "node:os";
 
@@ -19746,7 +19746,13 @@ var monitorSchema = external_exports.object({
 });
 
 // shared/resources.ts
-var absolutePath = external_exports.string().min(1).max(2048).refine((value) => value.startsWith("/"), "must be an absolute path");
+var absolutePath = external_exports.string().min(1).max(2048).refine((value) => {
+  if (/[\u0000-\u001f\u007f]/.test(value)) return false;
+  if (value.startsWith("//") || value.startsWith("\\\\")) {
+    return /^[/\\]{2}[^/\\]+[/\\][^/\\]+(?:[/\\]|$)/.test(value);
+  }
+  return value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value);
+}, "must be an absolute path");
 var resourceConfigSchema = external_exports.object({
   volumes: external_exports.array(external_exports.object({
     id: external_exports.string().regex(/^[a-z0-9][a-z0-9_-]{0,39}$/),
@@ -19847,7 +19853,7 @@ var fleetSchema = external_exports.object({ hosts: external_exports.array(fleetH
 // server/store.ts
 import { createHash as createHash2 } from "node:crypto";
 import { constants as constants3 } from "node:fs";
-import { lstat as lstat2, open as open4, opendir as opendir2 } from "node:fs/promises";
+import { lstat as lstat3, open as open4, opendir as opendir2 } from "node:fs/promises";
 import { hostname as hostname3 } from "node:os";
 import { homedir as homedir2 } from "node:os";
 import { dirname, isAbsolute, join as join3, resolve } from "node:path";
@@ -19965,7 +19971,7 @@ async function withMonitorLock(home, action) {
 // server/resources.ts
 import { execFile } from "node:child_process";
 import { constants as constants2 } from "node:fs";
-import { open as open3, opendir, statfs } from "node:fs/promises";
+import { lstat as lstat2, open as open3, opendir, statfs } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join as join2 } from "node:path";
 var FRESHNESS_SECONDS = 60;
@@ -20008,10 +20014,15 @@ function emptyClaims(now) {
   };
 }
 async function readBoundedRegularFile(path3, maxBytes) {
+  const before = await lstat2(path3);
+  if (before.isSymbolicLink()) throw new Error("Symlink is not allowed");
+  if (!before.isFile() || before.size > maxBytes) throw new Error("File outside bounded limits");
   const handle = await open3(path3, constants2.O_RDONLY | (constants2.O_NOFOLLOW ?? 0) | (constants2.O_NONBLOCK ?? 0));
   try {
     const info = await handle.stat();
     if (!info.isFile() || info.size > maxBytes) throw new Error("File outside bounded limits");
+    const after = await lstat2(path3);
+    if (!after.isFile() || after.dev !== before.dev || after.ino !== before.ino || info.dev !== before.dev || info.ino !== before.ino) throw new Error("File changed before read");
     const buffer = Buffer.alloc(maxBytes + 1);
     let offset = 0;
     while (offset < buffer.length) {
@@ -20209,7 +20220,7 @@ function receiptDirectory(options2) {
 }
 async function boundedFile(path3, maxBytes) {
   if (!isAbsolute(path3)) throw new Error("artifact path must be absolute");
-  const before = await lstat2(path3);
+  const before = await lstat3(path3);
   if (!before.isFile() || before.isSymbolicLink()) throw new Error("artifact is not a regular file");
   if (before.size > maxBytes) throw new Error("artifact exceeds size limit");
   const handle = await open4(path3, constants3.O_RDONLY | NOFOLLOW);
@@ -20351,7 +20362,7 @@ async function getSnapshot(options2) {
 async function readLogTail(path3) {
   try {
     if (!isAbsolute(path3)) throw new Error("artifact path must be absolute");
-    const before = await lstat2(path3);
+    const before = await lstat3(path3);
     if (!before.isFile() || before.isSymbolicLink()) throw new Error("artifact is not a regular file");
     const handle = await open4(path3, constants3.O_RDONLY | NOFOLLOW);
     try {
@@ -20384,12 +20395,12 @@ async function getDetail(id, options2) {
 // server/monitor.ts
 import { homedir as homedir4 } from "node:os";
 import { join as join4 } from "node:path";
-import { lstat as lstat4, mkdir as mkdir3 } from "node:fs/promises";
+import { lstat as lstat5, mkdir as mkdir3 } from "node:fs/promises";
 
 // server/observe.ts
 import { createHash as createHash3, randomUUID as randomUUID2 } from "node:crypto";
 import { constants as constants4 } from "node:fs";
-import { mkdir as mkdir2, lstat as lstat3, open as open5, realpath, rename as rename2, rm as rm2 } from "node:fs/promises";
+import { mkdir as mkdir2, lstat as lstat4, open as open5, realpath, rename as rename2, rm as rm2 } from "node:fs/promises";
 import { homedir as homedir3 } from "node:os";
 import path from "node:path";
 
@@ -20442,7 +20453,7 @@ async function ensureDirectory(directory, parent) {
   } catch (error62) {
     if (error62.code !== "EEXIST") throw error62;
   }
-  const info = await lstat3(directory);
+  const info = await lstat4(directory);
   if (info.isSymbolicLink() || !info.isDirectory()) throw new Error("observer store must use real directories");
   const resolved = await realpath(directory);
   if (path.dirname(resolved) !== await realpath(parent)) throw new Error("observer store escapes configured home");
@@ -20450,7 +20461,7 @@ async function ensureDirectory(directory, parent) {
 async function boundedText(file2, maxBytes) {
   if (!path.isAbsolute(file2)) throw new Error("configured artifact paths must be absolute");
   const absolute = path.resolve(file2);
-  const before = await lstat3(absolute);
+  const before = await lstat4(absolute);
   if (before.isSymbolicLink() || !before.isFile()) throw new Error("artifact is not a regular, non-symlink file");
   if (before.size > maxBytes) throw new Error("artifact exceeds size limit");
   if (await realpath(absolute) !== absolute) throw new Error("artifact path resolves through a symlink");
@@ -20477,7 +20488,7 @@ async function boundedText(file2, maxBytes) {
 async function fileMetadata(file2) {
   if (!path.isAbsolute(file2)) throw new Error("configured artifact paths must be absolute");
   const absolute = path.resolve(file2);
-  const before = await lstat3(absolute);
+  const before = await lstat4(absolute);
   if (before.isSymbolicLink() || !before.isFile()) throw new Error("artifact is not a regular, non-symlink file");
   if (await realpath(absolute) !== absolute) throw new Error("artifact path resolves through a symlink");
   const handle = await open5(absolute, constants4.O_RDONLY | NOFOLLOW2);
@@ -20680,7 +20691,7 @@ async function observeOne(observer, jobs, states) {
 }
 async function lstatMaybe(file2) {
   try {
-    const info = await lstat3(file2);
+    const info = await lstat4(file2);
     if (info.isSymbolicLink() || !info.isFile()) throw new Error("receipt and observer state must be regular, non-symlink files");
     return info;
   } catch (error62) {
@@ -20693,7 +20704,7 @@ async function collectObservations(home) {
   const configFile = path.join(root, "observers.json");
   let raw;
   try {
-    const configInfo = await lstat3(configFile);
+    const configInfo = await lstat4(configFile);
     if (configInfo.isSymbolicLink() || !configInfo.isFile() || configInfo.size > MAX_CONFIG) throw new Error("observers.json must be a regular file no larger than 32 KiB");
     const { text } = await boundedText(configFile, MAX_CONFIG);
     raw = text;
@@ -20740,7 +20751,7 @@ async function collectOnce(home = process.env.FLEET_JOBS_HOME || join4(homedir4(
   const result = await withMonitorLock(home, async () => {
     const directory = join4(home, "jobs");
     await mkdir3(directory, { recursive: true, mode: 448 });
-    const info = await lstat4(directory);
+    const info = await lstat5(directory);
     if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("Jobs store must be a real directory");
     const observed = await collectObservations(home);
     const snapshot = await getSnapshot({ directory: join4(home, "jobs"), includeExtras: false });
@@ -20821,7 +20832,7 @@ async function ensureStore(home) {
   } catch (e) {
     if (e.code !== "EEXIST") throw e;
   }
-  const info = await lstat5(jobs);
+  const info = await lstat6(jobs);
   if (!info.isDirectory() || info.isSymbolicLink()) fail("Jobs store must be a real directory");
   const jobsReal = await realpath2(jobs);
   if (path2.dirname(jobsReal) !== homeReal) fail("Jobs store escapes configured home");
@@ -20829,7 +20840,7 @@ async function ensureStore(home) {
 }
 async function regularFile(file2, maxBytes) {
   const absolute = path2.resolve(file2);
-  const entry = await lstat5(absolute);
+  const entry = await lstat6(absolute);
   if (!entry.isFile() || entry.isSymbolicLink()) fail(`Expected a regular, non-symlink file: ${absolute}`);
   const canonical2 = await realpath2(absolute);
   if (canonical2 !== absolute) fail(`File path resolves through a symlink: ${absolute}`);
@@ -20874,7 +20885,7 @@ async function digestEvidence(inputPath) {
 }
 async function assertNoSymlinkIfExists(file2) {
   try {
-    const info = await lstat5(file2);
+    const info = await lstat6(file2);
     if (info.isSymbolicLink() || !info.isFile()) fail(`Receipt path must be a regular, non-symlink file: ${file2}`);
     return true;
   } catch (e) {

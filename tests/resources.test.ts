@@ -27,6 +27,15 @@ describe("resource observation configuration", () => {
     assert.equal(resourceConfigSchema.safeParse({ volumes: [{ id: "same", label: "One", path: "/a" }, { id: "same", label: "Two", path: "/b" }] }).success, false);
   });
 
+  it("accepts complete Windows drive and UNC roots while rejecting ambiguous or unsafe paths", () => {
+    for (const path of ["C:\\", "C:\\jobs\\claims", "D:/data", "\\\\server\\share", "\\\\server\\share\\claims", "//server/share/claims"]) {
+      assert.equal(resourceConfigSchema.safeParse({ volumes: [{ id: "disk", label: "Disk", path }], heavySlotDirectory: path }).success, true, `${path} must be absolute`);
+    }
+    for (const path of ["C:", "C:relative", "\\rooted-on-current-drive", "\\\\server", "//server", "\\\\server\\", "//server/", "/path\nprivate", "C:\\path\0private", "\\\\server\\share\rprivate"]) {
+      assert.equal(resourceConfigSchema.safeParse({ volumes: [{ id: "disk", label: "Disk", path }], heavySlotDirectory: path }).success, false, `${JSON.stringify(path)} must be rejected`);
+    }
+  });
+
   it("quietly reports unconfigured resources when resources.json is absent", async () => {
     const root = await home("absent");
     const result = await getResources(root, { disableCache: true });
