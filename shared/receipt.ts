@@ -41,6 +41,6 @@ export const detailSchema = z.object({ job: jobSchema, evidenceText: z.string().
 export type Detail = z.infer<typeof detailSchema>;
 export const sourceSchema = z.object({ id: jobId, label: z.string().min(1).max(120), sshHost: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.@-]{0,200}$/), cliPath: z.string().regex(/^\/[a-zA-Z0-9_./ -]+$/).max(4096), knownHostsFile: z.string().regex(/^\/[a-zA-Z0-9_./ -]+$/).max(4096).optional(), nodePath: z.string().regex(/^\/[a-zA-Z0-9_./ -]+$/).max(4096).optional(), dataHome: z.string().regex(/^\/[a-zA-Z0-9_./ -]+$/).max(4096).optional(), serverId: z.string().max(160).optional() }).strict();
 export type Source = z.infer<typeof sourceSchema>;
-export const fleetHostSchema = z.object({ id: z.string(), label: z.string(), serverId: z.string().optional(), snapshot: snapshotSchema.nullable(), error: z.string().nullable() });
+export const fleetHostSchema = z.object({ id: z.string(), label: z.string(), serverId: z.string().optional(), snapshot: snapshotSchema.nullable(), lastGoodAt: z.string().nullable().optional(), error: z.string().nullable() });
 export const fleetSchema = z.object({ hosts: z.array(fleetHostSchema), warnings: z.array(z.string()) });
 export type Fleet = z.infer<typeof fleetSchema>;

@@ -66,6 +66,7 @@ export function FleetScreen(props: PluginScreenProps) {
         return <View key={source.id} style={{ gap: 10 }}>
           <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}><Text accessibilityRole="header" style={{ ...text, fontWeight: "600", fontSize: 18 }}>{source.label}</Text><Text style={muted}>{source.error ? "Unavailable" : `${source.snapshot?.jobs.length ?? 0} jobs`}</Text></View>
           {source.error && <Text accessibilityRole="alert" style={{ color: "#d55a64" }}>{source.error}. This host's job state is unknown.</Text>}
+          <Text style={muted}>Last good observation: {source.lastGoodAt ? new Date(source.lastGoodAt).toLocaleString() : "unknown"}{fleetUncertain || source.error ? " · current state unknown" : ""}</Text>
           {source.snapshot && <HostHealth snapshot={source.snapshot} uncertain={fleetUncertain} foreground={c.foreground} muted={c.foregroundMuted} border={c.border} />}
           {source.snapshot?.warnings.map((w, i) => <Text key={i} style={muted}>{w}</Text>)}
           {source.snapshot?.truncated && <Text style={muted}>Showing a bounded snapshot; additional receipts were omitted.</Text>}

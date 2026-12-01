@@ -27,6 +27,19 @@ export type SshRunner = (file: string, args: string[], options: { timeout: numbe
 const runSsh: SshRunner = (file, args, options) => new Promise((resolve, reject) => {
   execFile(file, args, options, (error, stdout) => error ? reject(error) : resolve(stdout));
 });
+// Timestamp only: never keep an old snapshot as a current resource or job reading.
+const lastGoodBySource = new Map<string, string>();
+function lastGood(key: string, snapshot?: { observedAt: string }): string | null {
+  if (snapshot) {
+    const observed = Date.parse(snapshot.observedAt);
+    const previous = Date.parse(lastGoodBySource.get(key) ?? "");
+    if (Number.isFinite(observed) && observed <= Date.now() + 30_000 && (!Number.isFinite(previous) || observed >= previous)) {
+      if (lastGoodBySource.size >= 64 && !lastGoodBySource.has(key)) lastGoodBySource.delete(lastGoodBySource.keys().next().value!);
+      lastGoodBySource.set(key, snapshot.observedAt);
+    }
+  }
+  return lastGoodBySource.get(key) ?? null;
+}
 
 export function remoteRead(source: Source, command: "snapshot" | "detail", id?: string, runner: SshRunner = runSsh): Promise<unknown> {
   const quote = (s: string) => "'" + s.replace(/'/g, "'\\''") + "'";
@@ -54,15 +67,19 @@ export async function getFleet(dependencies: FleetDependencies = {}): Promise<Fl
   const localHostLabel = dependencies.localHostLabel ?? hostname;
   const hosts: Fleet["hosts"] = [];
   const warnings: string[] = [];
-  try { hosts.push({ id: "local", label: localHostLabel(), snapshot: await loadLocalSnapshot(), error: null }); }
-  catch { hosts.push({ id: "local", label: localHostLabel(), snapshot: null, error: "Cannot read this host's receipts" }); }
+  const localKey = `local:${dataHome()}`;
+  try { const snapshot = await loadLocalSnapshot(); hosts.push({ id: "local", label: localHostLabel(), snapshot, lastGoodAt: lastGood(localKey, snapshot), error: null }); }
+  catch { hosts.push({ id: "local", label: localHostLabel(), snapshot: null, lastGoodAt: lastGood(localKey), error: "Cannot read this host's receipts" }); }
   let configured: Source[] = [];
   try { configured = await loadSources(); } catch (error) { warnings.push((error as Error).message); }
   // Bounded fanout: at most 8 fixed reader calls, each with an independent timeout.
   hosts.push(...await Promise.all(configured.map(async source => {
     const base = { id: source.id, label: source.label, serverId: source.serverId };
-    try { return { ...base, snapshot: snapshotSchema.parse(await readRemote(source, "snapshot")), error: null }; }
-    catch (error) { return { ...base, snapshot: null, error: (error as Error).message }; }
+    // A timestamp belongs to one reader configuration and receipt store.
+    const key = JSON.stringify(["remote", source.id, source.sshHost, source.cliPath,
+      source.dataHome ?? null, source.nodePath ?? null, source.knownHostsFile ?? null, source.serverId ?? null]);
+    try { const snapshot = snapshotSchema.parse(await readRemote(source, "snapshot")); return { ...base, snapshot, lastGoodAt: lastGood(key, snapshot), error: null }; }
+    catch (error) { return { ...base, snapshot: null, lastGoodAt: lastGood(key), error: (error as Error).message }; }
   })));
   return { hosts, warnings };
 }
